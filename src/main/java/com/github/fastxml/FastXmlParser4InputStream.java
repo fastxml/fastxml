@@ -62,7 +62,7 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      * @throws ParseException
      */
     public void setInput(InputStream is, Charset charset) throws ParseException {
-        this.setInput(is, DEFAULT_BUFFER_SIZE, null);
+        this.setInput(is, DEFAULT_BUFFER_SIZE, charset);
     }
 
     /**
@@ -276,29 +276,48 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
     private int processStartTag() throws ParseException {
         // the first char has bean validated in previous event, so just skip it.
         // to see: processAfterEndTag() and processStartDocument()
-        for (; notEnd(); moveCursor()) {
-            byte b = docBytes[cursor];
-            if (!ByteUtils.isValidTokenChar(b)) {
-                if (b == '>') { // start tag
-                    currentBytesLength = cursor - currentIndex;
-                    moveCursor(1);
-                    return processAfterStartTag();
-                } else {
-                    int skipCharCount = skipUselessChar();
-                    // tagName should not contain whitespace
-                    currentBytesLength = cursor - skipCharCount - currentIndex;
-                    if (readAndCheck(cursor, '/')) { // tag end immediately
-                        moveCursor(1);
-                        return END_TAG_WITHOUT_TEXT;
-                    } else if (skipCharCount > 0) { // found attribute name
-                        return ATTRIBUTE_NAME;
+        int c = cursor;
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {
+                byte b = doc[c];
+                if (!ByteUtils.isValidTokenChar(b)) {
+                    cursor = c;
+                    if (b == '>') { // start tag
+                        currentBytesLength = c - currentIndex;
+                        cursor = c + 1;
+                        return processAfterStartTag();
                     } else {
-                        throw ParseException.formatError("should be '/' or attribute here", this);
+                        int skipCharCount = skipUselessChar();
+                        // tagName should not contain whitespace
+                        currentBytesLength = cursor - skipCharCount - currentIndex;
+                        if (docBytes[cursor] == '/') { // tag end immediately
+                            cursor++;
+                            return END_TAG_WITHOUT_TEXT;
+                        } else if (skipCharCount > 0) { // found attribute name
+                            return ATTRIBUTE_NAME;
+                        } else {
+                            throw ParseException.formatError("should be '/' or attribute here", this);
+                        }
                     }
                 }
+                if (c < limit && doc[c + 1] == '\n') {
+                    row++;
+                    lineStartCursor = c + 1;
+                }
+            }
+            int newC = ensureReadable(c, 0);
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                throw ParseException.documentEndUnexpected(this);
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
             }
         }
-        throw ParseException.documentEndUnexpected(this);
     }
 
     /**
@@ -308,17 +327,36 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      * @throws ParseException
      */
     private int processEndTag() throws ParseException {
-        for (; notEnd(); moveCursor()) {
-            byte b = docBytes[cursor];
-            if (b == '>') {// the tag end
-                currentBytesLength = cursor - currentIndex;
-                moveCursor(1);
-                return processAfterEndTag();
-            } else if (!ByteUtils.isValidTokenChar(b)) {
-                throw ParseException.formatError("tag name should not contain invalid char", this);
+        int c = cursor;
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {
+                byte b = doc[c];
+                if (b == '>') {// the tag end
+                    currentBytesLength = c - currentIndex;
+                    cursor = c + 1;
+                    return processAfterEndTag();
+                } else if (!ByteUtils.isValidTokenChar(b)) {
+                    cursor = c;
+                    throw ParseException.formatError("tag name should not contain invalid char", this);
+                }
+                if (c < limit && doc[c + 1] == '\n') {
+                    row++;
+                    lineStartCursor = c + 1;
+                }
+            }
+            int newC = ensureReadable(c, 0);
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                throw ParseException.documentEndUnexpected(this);
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
             }
         }
-        throw ParseException.documentEndUnexpected(this);
     }
 
     /**
@@ -406,26 +444,44 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      * @throws ParseException
      */
     private int processAttributeName() throws ParseException {
-        moveCursor(1); // the first char has been checked in previous event, so here just skip it
-        for (; notEnd(); moveCursor()) {// read tag bytes
-            if (!ByteUtils.isValidTokenChar(docBytes[cursor])) {// this attribute name end
-                currentBytesLength = cursor - currentIndex;
-                skipUselessChar(); // skip ' ' and '\t' between attribute name and '='
-                // read "=\"", '\'' should be ok
-                if (readAndCheck(cursor, '=')) {
-                    moveCursor(1);
-                    skipUselessChar(); // skip ' ' and '\t' between '=' and attribute value
-                    if (readAndCheck(cursor, '\"', '\'')) { // found the quotation at the beginning of attribute value
-                        return ATTRIBUTE_VALUE; // found attribute value
+        int c = cursor + 1; // the first char has been checked in previous event, so here just skip it
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {// read tag bytes
+                if (!ByteUtils.isValidTokenChar(doc[c])) {// this attribute name end
+                    cursor = c;
+                    currentBytesLength = c - currentIndex;
+                    skipUselessChar(); // skip ' ' and '\t' between attribute name and '='
+                    // read "=\"", '\'' should be ok
+                    if (docBytes[cursor] == '=') {
+                        cursor++;
+                        skipUselessChar(); // skip ' ' and '\t' between '=' and attribute value
+                        if (docBytes[cursor] == '\"' || docBytes[cursor] == '\'') { // found the quotation at the beginning of attribute value
+                            return ATTRIBUTE_VALUE; // found attribute value
+                        } else {
+                            throw ParseException.formatError("need '\"' or '\'' here", this);
+                        }
                     } else {
-                        throw ParseException.formatError("need '\"' or '\'' here", this);
+                        throw ParseException.formatError("need '=' here", this);
                     }
-                } else {
-                    throw ParseException.formatError("need '=' here", this);
+                }
+                if (c < limit && doc[c + 1] == '\n') {
+                    row++;
+                    lineStartCursor = c + 1;
                 }
             }
+            int newC = ensureReadable(c, 0);
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                throw ParseException.documentEndUnexpected(this);
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
+            }
         }
-        throw ParseException.documentEndUnexpected(this);
     }
 
     /**
@@ -439,31 +495,48 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
         final byte quote = docBytes[cursor];
         currentInDoubleQuote = quote == '\"';
         currentIndex++;
-        moveCursor(1);
-        for (; notEnd(); moveCursor()) {
-            byte cursorByte = docBytes[cursor];
-            if (cursorByte == quote) {// found another quotation, it's the end of attribute value
-                currentBytesLength = cursor - currentIndex; // length of attribute value
-                moveCursor(1);
-                // continue to read byte until find next event
-                skipUselessChar();
-                cursorByte = docBytes[cursor];
-                if (ByteUtils.isValidTokenChar(cursorByte)) {// next attributeName
-                    return ATTRIBUTE_NAME;
-                } else if (cursorByte == '>') { // the start tag
-                    moveCursor(1);
-                    return processAfterStartTag();
-                } else if (cursorByte == '/') {// found end tag
-                    moveCursor(1);
-                    return END_TAG_WITHOUT_TEXT;
-                } else {
-                    throw ParseException.formatError("should be space or '>' or '/>' or another attribute here", this);
+        int c = cursor + 1;
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {
+                byte cursorByte = doc[c];
+                if (cursorByte == quote) {// found another quotation, it's the end of attribute value
+                    currentBytesLength = c - currentIndex; // length of attribute value
+                    cursor = c + 1;
+                    // continue to read byte until find next event
+                    skipUselessChar();
+                    cursorByte = docBytes[cursor];
+                    if (ByteUtils.isValidTokenChar(cursorByte)) {// next attributeName
+                        return ATTRIBUTE_NAME;
+                    } else if (cursorByte == '>') { // the start tag
+                        cursor++;
+                        return processAfterStartTag();
+                    } else if (cursorByte == '/') {// found end tag
+                        cursor++;
+                        return END_TAG_WITHOUT_TEXT;
+                    } else {
+                        throw ParseException.formatError("should be space or '>' or '/>' or another attribute here", this);
+                    }
+                } else if (cursorByte == '&') { // attribute value contains entity reference
+                    currentHasEntityReference = true;
                 }
-            } else if (cursorByte == '&') { // attribute value contains entity reference
-                currentHasEntityReference = true;
+                if (c < limit && doc[c + 1] == '\n') {
+                    row++;
+                    lineStartCursor = c + 1;
+                }
+            }
+            int newC = ensureReadable(c, 0);
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                throw ParseException.formatError("need another quotation", this);
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
             }
         }
-        throw ParseException.formatError("need another quotation", this);
     }
 
     /**
@@ -476,32 +549,64 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private int processText() throws ParseException {
         boolean inCDATA = false;
-        for (; notEnd(); moveCursor()) {
-            byte currentCursor = docBytes[cursor];
-            if (inCDATA) { // in CDATA block, then find out "]]>"
-                if (currentCursor == ']' && readAndCheck(cursor + 1, ']') && readAndCheck(cursor + 2, '>')) {
-                    moveCursor(2);
-                    inCDATA = false;
-                }
-            } else { // not in CDATA block
-                if (currentCursor == '<') {
-                    byte nextByte = (byte) read(cursor + 1);
-                    if (nextByte == '!' && readAndCheck(cursor + 2, '[') && readAndCheck(cursor + 3, 'C')
-                            && readAndCheck(cursor + 4, 'D') && readAndCheck(cursor + 5, 'A') && readAndCheck(cursor + 6, 'T')
-                            && readAndCheck(cursor + 7, 'A') && readAndCheck(cursor + 8, '[')) { // found CDATA block
-                        moveCursor(8);
-                        inCDATA = true;
-                    } else if (nextByte == '/') { // found end tag
-                        currentBytesLength = cursor - currentIndex;
-                        moveCursor(2); // skip "</"
-                        return END_TAG;
+        int c = cursor;
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {
+                byte currentCursor = doc[c];
+                if (inCDATA) { // in CDATA block, then find out "]]>"
+                    if (currentCursor == ']') {
+                        if (c + 2 > limit) {
+                            c = ensureReadable(c, 2);
+                            doc = docBytes;
+                            limit = lastReadableIndex;
+                        }
+                        if (c + 2 <= limit && doc[c + 1] == ']' && doc[c + 2] == '>') {
+                            c += 2;
+                            inCDATA = false;
+                        }
                     }
-                } else if (currentCursor == '&') { // text content contains entity reference
-                    currentHasEntityReference = true;
+                } else { // not in CDATA block
+                    if (currentCursor == '<') {
+                        if (c + 8 > limit) {
+                            c = ensureReadable(c, 8);
+                            doc = docBytes;
+                            limit = lastReadableIndex;
+                        }
+                        if (c + 1 <= limit) {
+                            byte nextByte = doc[c + 1];
+                            if (nextByte == '!' && c + 8 <= limit && doc[c + 2] == '['
+                                    && doc[c + 3] == 'C' && doc[c + 4] == 'D' && doc[c + 5] == 'A'
+                                    && doc[c + 6] == 'T' && doc[c + 7] == 'A' && doc[c + 8] == '[') { // found CDATA block
+                                c += 8;
+                                inCDATA = true;
+                            } else if (nextByte == '/') { // found end tag
+                                currentBytesLength = c - currentIndex;
+                                cursor = c + 2; // skip "</"
+                                return END_TAG;
+                            }
+                        }
+                    } else if (currentCursor == '&') { // text content contains entity reference
+                        currentHasEntityReference = true;
+                    }
+                }
+                if (c < limit && doc[c + 1] == '\n') {
+                    row++;
+                    lineStartCursor = c + 1;
                 }
             }
+            int newC = ensureReadable(c, 0);
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                throw ParseException.documentEndUnexpected(this);
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
+            }
         }
-        throw ParseException.documentEndUnexpected(this);
     }
 
     /**
@@ -512,17 +617,63 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private int skipUselessChar() throws ParseException {
         int beginIndex = cursor;
-        for (; notEnd(); moveCursor()) {
-            byte cursorByte = docBytes[cursor];
-            if (ByteUtils.isWhiteSpaceOrNewLine(cursorByte)) { // found useless character: ' ','\t','\r','\n'
-                // continue
-            } else if (cursorByte == '<' && readAndCheck(cursor + 1, '!')) {
-                skipOtherUselessChar();
-            } else { // found valid char
-                break;
+        int c = cursor;
+        outer:
+        for (; ; ) {
+            byte[] doc = docBytes;
+            int limit = lastReadableIndex;
+            for (; c <= limit; c++) {
+                byte cursorByte = doc[c];
+                if (ByteUtils.isWhiteSpaceOrNewLine(cursorByte)) { // found useless character: ' ','\t','\r','\n'
+                    if (c < limit && doc[c + 1] == '\n') {
+                        row++;
+                        lineStartCursor = c + 1;
+                    }
+                    continue;
+                }
+                if (cursorByte == '<') {
+                    if (c + 1 > limit) {
+                        int oldC = c;
+                        c = ensureReadable(c, 1);
+                        beginIndex += c - oldC;
+                        doc = docBytes;
+                        limit = lastReadableIndex;
+                    }
+                    if (c + 1 <= limit && doc[c + 1] == '!') {
+                        cursor = c;
+                        int oldCurrentIndex = currentIndex;
+                        skipOtherUselessChar();
+                        if (currentIndex == 0 && oldCurrentIndex > 0) {
+                            beginIndex -= oldCurrentIndex;
+                        }
+                        moveCursor();
+                        if (cursor == indexOfEOF) {
+                            c = cursor;
+                            break outer;
+                        }
+                        c = cursor;
+                        continue outer;
+                    }
+                }
+                // found valid char
+                cursor = c;
+                return c - beginIndex;
+            }
+            int oldC = c;
+            int newC = ensureReadable(c, 0);
+            beginIndex += newC - oldC;
+            if (newC > lastReadableIndex) {
+                cursor = newC;
+                return newC - beginIndex;
+            }
+            c = newC;
+            if (docBytes[c] == '\n') {
+                row++;
+                lineStartCursor = c;
             }
         }
-        return cursor - beginIndex;
+        cursor = c;
+        return c - beginIndex;
     }
 
     /**
@@ -680,13 +831,33 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
     }
 
     /**
+     * ensure bytes up to index + ahead are readable, compacting or growing the buffer if necessary.
+     *
+     * @return the current byte index, which may be shifted after buffer reset
+     * @throws ParseException
+     */
+    private int ensureReadable(int index, int ahead) throws ParseException {
+        if (index + ahead <= lastReadableIndex) {
+            return index;
+        }
+        if (indexOfEOF < 0) {
+            cursor = index;
+            while (index + ahead > lastReadableIndex && indexOfEOF < 0) {
+                read();
+                index = cursor;
+            }
+        }
+        return index;
+    }
+
+    /**
      * read a byte from IO, and adjust buffer if buffer is full
      *
      * @return the byte from IO
      * @throws ParseException
      */
     private int read() throws ParseException {
-        if (indexOfEOF > 0) {
+        if (indexOfEOF >= 0) {
             return -1;
         }
         try {
@@ -702,6 +873,10 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
             }
             int leftLength = bufferEnd - lastReadableIndex;
             int count = is.read(docBytes, lastReadableIndex + 1, leftLength);
+            if (count <= 0) {
+                indexOfEOF = lastReadableIndex + 1;
+                return -1;
+            }
             int b = docBytes[lastReadableIndex + 1];
             lastReadableIndex = lastReadableIndex + count;
             if (count < leftLength) {
@@ -737,7 +912,7 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
     private void resetBuffer() {
         System.arraycopy(docBytes, currentIndex, docBytes, 0, lastReadableIndex - currentIndex + 1);
         this.lastReadableIndex = lastReadableIndex - currentIndex;
-        if (indexOfEOF > 0) {
+        if (indexOfEOF >= 0) {
             indexOfEOF = this.lastReadableIndex + 1;
         }
         this.cursor = this.cursor - currentIndex;

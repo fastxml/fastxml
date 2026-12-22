@@ -77,7 +77,7 @@ public abstract class AbstractFastXmlParser implements FastXmlParser {
      * the charset parsed from the start of document
      */
     protected Charset charset;
-    protected final static Charset DEFAULT_CHARSET = Charset.defaultCharset();
+    protected final static Charset DEFAULT_CHARSET = Charset.forName("UTF-8");
 
     public byte[] getDocument() {
         return this.docBytes;

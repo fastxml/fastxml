@@ -77,7 +77,7 @@ public class FastXmlFactory {
      * @throws ParseException
      */
     public static FastXmlParser newInstance(InputStream is, int bufferSize) throws ParseException {
-        return newInstance(is, bufferSize);
+        return newInstance(is, bufferSize, null);
     }
 
     /**

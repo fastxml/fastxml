@@ -128,6 +128,50 @@ public class Parser4ByteArrayTest {
     }
 
     @Test
+    public void testDeclaredEncoding() throws IOException, ParseException {
+        byte[] bytes = FileLoaderUtils.loadClasspathFile("test1-gbk.xml");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(Charset.forName("GBK"), parser.getEncode());
+        byte[] name = new byte[]{(byte) 0xD0, (byte) 0xD5, (byte) 0xC3, (byte) 0xFB};
+        boolean found = false;
+        for (int event = parser.next(); event != FastXmlParser.END_DOCUMENT; event = parser.next()) {
+            if ((event == FastXmlParser.ATTRIBUTE_VALUE || event == FastXmlParser.TEXT) && parser.isMatch(name)) {
+                Assert.assertEquals("姓名", parser.getStringWithDecoding());
+                found = true;
+            }
+        }
+        Assert.assertTrue(found);
+    }
+
+    @Test
+    public void testSpecifiedCharset() throws IOException, ParseException {
+        byte[] bytes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><a v=\"中文\">中文</a>".getBytes("GBK");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, Charset.forName("GBK"));
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(Charset.forName("GBK"), parser.getEncode());
+        int values = 0;
+        for (int event = parser.next(); event != FastXmlParser.END_DOCUMENT; event = parser.next()) {
+            if (event == FastXmlParser.ATTRIBUTE_VALUE || event == FastXmlParser.TEXT) {
+                Assert.assertEquals("中文", parser.getStringWithDecoding());
+                values++;
+            }
+        }
+        Assert.assertEquals(2, values);
+    }
+
+    @Test
+    public void testDefaultEncoding() throws IOException, ParseException {
+        byte[] bytes = "<a>中文</a>".getBytes("UTF-8");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(Charset.forName("UTF-8"), parser.getEncode());
+        Assert.assertEquals(FastXmlParser.START_TAG, parser.next());
+        Assert.assertEquals(FastXmlParser.TEXT, parser.next());
+        Assert.assertEquals("中文", parser.getStringWithDecoding());
+    }
+
+    @Test
     public void testTruncatedDocumentThrowsParseException() throws IOException, ParseException {
         byte[] bytes = "<a>hello".getBytes("utf-8");
         FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
