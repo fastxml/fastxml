@@ -24,7 +24,7 @@ public class NumberFormatException extends ParseException {
 
     public NumberFormatException(String message, Throwable throwable) {
         super(message, throwable);
-        this.rawString = rawString;
+        this.rawString = message;
     }
 
     public String getRawString() {
@@ -37,7 +37,7 @@ public class NumberFormatException extends ParseException {
 
     @Override
     public String getMessage() {
-        return getMessage(" [rawString:" + rawString + "]" + super.getMessage());
+        return getMessage(" [rawString:" + rawString + "]");
     }
 
     public static NumberFormatException formatException(String message, Throwable throwable) {

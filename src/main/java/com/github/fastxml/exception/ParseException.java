@@ -56,17 +56,16 @@ public class ParseException extends Exception {
         }
         if (parser instanceof FastXmlParser4ByteArray) {
             byte[] docBytes = parser.getDocument();
-            int length = docBytes.length;
             row = 1;
-            int cursor = parser.getCursor();
-            int lastNewLine = 1;
-            for (int i = 0; i <= cursor; i++) {
+            int cursor = Math.min(parser.getCursor(), docBytes.length - 1);
+            int lastNewLine = -1;
+            for (int i = 0; i < cursor; i++) {
                 if (docBytes[i] == '\n') {
                     row++;
                     lastNewLine = i;
                 }
             }
-            column = cursor - lastNewLine;
+            column = cursor - lastNewLine - 1;
         } else {
             FastXmlParser4InputStream parser4InputStream = (FastXmlParser4InputStream) parser;
             row = parser4InputStream.getRow();

@@ -33,8 +33,20 @@ public class ParseUtils {
      * @param length the length of bytes need to be parsed
      * @return string parse from bytes. if the length of string is 0, then return null
      */
+    private final static Charset ISO_8859_1 = Charset.forName("ISO-8859-1");
+
     public final static String parseString(final byte[] bytes, int begin, int length) throws ParseException {
         final int last = begin + length;
+        int i = begin;
+        for (; i < last; i++) {
+            byte b = bytes[i];
+            if (b == '&' || b == '<' || b < 0) {
+                break;
+            }
+        }
+        if (i == last) {
+            return length == 0 ? null : new String(bytes, begin, length, ISO_8859_1);
+        }
         final FastStringBuilder sb = new FastStringBuilder(length);
         for (; begin < last; begin++) { // found CDATA block
             if (bytes[begin] == '<' && bytes[begin + 1] == '!' && bytes[begin + 2] == '['
@@ -64,92 +76,87 @@ public class ParseUtils {
     }
 
     private final static int parseEntityReference4Byte(final byte[] bytes, int begin, final int last, final FastStringBuilder sb) throws ParseException {
-
-        for (; begin < last; begin++) {
-            byte b = bytes[begin];
-            int val = 0;
-            switch (bytes[begin]) {
-                case '#':
-                    begin++;
-                    if (bytes[begin] == 'x') { // Hexadecimal reference
-                        begin++;
-                        for (; begin < last; begin++) {
-                            b = bytes[begin];
-                            if (b >= '0' && b <= '9') {
-                                val = (val << 4) + (b - '0');
-                            } else if (b >= 'a' && b <= 'f') {
-                                val = (val << 4) + (b - 'a' + 10);
-                            } else if (b >= 'A' && b <= 'F') {
-                                val = (val << 4) + (b - 'A' + 10);
-                            } else if (b == ';') {
-                                sb.append((char) val);
-                                break;
-                            } else
-                                throw ParseException.entityError("Errors in Entity: Illegal char following &#x");
-                        }
-                    } else { // Numeric reference
-                        for (; begin < last; begin++) {
-                            b = bytes[begin];
-                            if (b >= '0' && b <= '9') {
-                                val = val * 10 + (b - '0');
-                            } else if (b == ';') {
-                                sb.append((char) val);
-                                break;
-                            } else
-                                throw ParseException.entityError("Errors in char reference: Illegal char following &#");
-                        }
-                    }
-                    return begin;
-                case 'a':
-                    begin++;
-                    if (bytes[begin] == 'm') {
-                        if (bytes[++begin] == 'p' && bytes[++begin] == ';') { // &amp; --> &
-                            sb.append('&');
-                            return begin;
-                        } else
-                            throw ParseException.entityError("Errors in Entity: should be '&amp;' here");
-                    } else if (bytes[begin] == 'p') { // &apos; --> '
-                        if (bytes[++begin] == 'o'
-                                && bytes[++begin] == 's'
-                                && bytes[++begin] == ';') {
-                            sb.append('\'');
-                            return begin;
-                        } else
-                            throw ParseException.entityError("Errors in Entity: should be '&apos;' here");
-                    } else
-                        throw ParseException.entityError("Errors in Entity: Illegal builtin reference");
-
-                case 'q':
-                    if (bytes[++begin] == 'u'
-                            && bytes[++begin] == 'o'
-                            && bytes[++begin] == 't'
-                            && bytes[++begin] == ';') { // &quot; --> "
-                        sb.append('"');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&quot;' here");
-                case 'l':
-                    if (bytes[++begin] == 't' && bytes[++begin] == ';') { // &lt; --> <
-                        sb.append('<');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&lt;' here");
-                case 'g':
-                    if (bytes[++begin] == 't' && bytes[++begin] == ';') { // &gt; --> >
-                        sb.append('>');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&gt;' here");
-                default:
-                    throw ParseException.entityError("Errors in Entity: Illegal entity char");
-            }
+        if (begin >= last) {
+            throw ParseException.entityError("Errors in Entity: unexpected end");
         }
-        return begin;
+        switch (bytes[begin]) {
+            case '#':
+                return parseNumericEntity4Byte(bytes, begin + 1, last, sb);
+            case 'a': {
+                int remaining = last - begin;
+                if (remaining >= 4 && bytes[begin + 1] == 'm' && bytes[begin + 2] == 'p' && bytes[begin + 3] == ';') { // &amp; --> &
+                    sb.append('&');
+                    return begin + 3;
+                }
+                if (remaining >= 5 && bytes[begin + 1] == 'p' && bytes[begin + 2] == 'o'
+                        && bytes[begin + 3] == 's' && bytes[begin + 4] == ';') { // &apos; --> '
+                    sb.append('\'');
+                    return begin + 4;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&amp;' or '&apos;' here");
+            }
+            case 'q':
+                if (last - begin >= 5 && bytes[begin + 1] == 'u' && bytes[begin + 2] == 'o'
+                        && bytes[begin + 3] == 't' && bytes[begin + 4] == ';') { // &quot; --> "
+                    sb.append('"');
+                    return begin + 4;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&quot;' here");
+            case 'l':
+                if (last - begin >= 3 && bytes[begin + 1] == 't' && bytes[begin + 2] == ';') { // &lt; --> <
+                    sb.append('<');
+                    return begin + 2;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&lt;' here");
+            case 'g':
+                if (last - begin >= 3 && bytes[begin + 1] == 't' && bytes[begin + 2] == ';') { // &gt; --> >
+                    sb.append('>');
+                    return begin + 2;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&gt;' here");
+            default:
+                throw ParseException.entityError("Errors in Entity: Illegal entity char");
+        }
     }
 
+    private final static int parseNumericEntity4Byte(final byte[] bytes, int begin, final int last, final FastStringBuilder sb) throws ParseException {
+        if (begin >= last) {
+            throw ParseException.entityError("Errors in Entity: unexpected end");
+        }
+        boolean hex = bytes[begin] == 'x';
+        if (hex) {
+            begin++;
+        }
+        int radix = hex ? 16 : 10;
+        int val = 0;
+        for (; begin < last; begin++) {
+            byte b = bytes[begin];
+            if (b == ';') {
+                appendCodePoint(sb, val);
+                return begin;
+            }
+            int d = digit((char) b, hex);
+            if (d < 0) {
+                throw ParseException.entityError(hex
+                        ? "Errors in Entity: Illegal char following &#x"
+                        : "Errors in char reference: Illegal char following &#");
+            }
+            val = val * radix + d;
+            if (val > 0x10FFFF) {
+                throw ParseException.entityError("Errors in Entity: Illegal char reference");
+            }
+        }
+        throw ParseException.entityError("Errors in Entity: char reference is not closed");
+    }
 
     public final static String parseStringWithDecoding(final byte[] bytes, final int begin, final int length, final Charset charset) throws ParseException {
+        if (length == 0) {
+            return null;
+        }
         final String strNeedDecoding = new String(bytes, begin, length, charset);
+        if (strNeedDecoding.indexOf('&') < 0 && strNeedDecoding.indexOf('<') < 0) {
+            return strNeedDecoding;
+        }
         final char[] chars = strNeedDecoding.toCharArray();
         final int last = chars.length;
         final FastStringBuilder sb = new FastStringBuilder(length);
@@ -181,89 +188,108 @@ public class ParseUtils {
     }
 
     private final static int parseEntityReference4String(final char[] chars, int begin, final int last, final FastStringBuilder sb) throws ParseException {
-
-        for (; begin < last; begin++) {
-            char b = chars[begin];
-            int val = 0;
-            switch (chars[begin]) {
-                case '#':
-                    begin++;
-                    if (chars[begin] == 'x') { // Hexadecimal reference
-                        begin++;
-                        for (; begin < last; begin++) {
-                            b = chars[begin];
-                            if (b >= '0' && b <= '9') {
-                                val = (val << 4) + (b - '0');
-                            } else if (b >= 'a' && b <= 'f') {
-                                val = (val << 4) + (b - 'a' + 10);
-                            } else if (b >= 'A' && b <= 'F') {
-                                val = (val << 4) + (b - 'A' + 10);
-                            } else if (b == ';') {
-                                sb.append((char) val);
-                                break;
-                            } else
-                                throw ParseException.entityError("Errors in Entity: Illegal char following &#x");
-                        }
-                    } else { // Numeric reference
-                        for (; begin < last; begin++) {
-                            b = chars[begin];
-                            if (b >= '0' && b <= '9') {
-                                val = val * 10 + (b - '0');
-                            } else if (b == ';') {
-                                sb.append((char) val);
-                                break;
-                            } else
-                                throw ParseException.entityError("Errors in char reference: Illegal char following &#");
-                        }
-                    }
-                    return begin;
-                case 'a':
-                    begin++;
-                    if (chars[begin] == 'm') {
-                        if (chars[++begin] == 'p' && chars[++begin] == ';') { // &amp; --> &
-                            sb.append('&');
-                            return begin;
-                        } else
-                            throw ParseException.entityError("Errors in Entity: should be '&amp;' here");
-                    } else if (chars[begin] == 'p') { // &apos; --> '
-                        if (chars[++begin] == 'o'
-                                && chars[++begin] == 's'
-                                && chars[++begin] == ';') {
-                            sb.append('\'');
-                            return begin;
-                        } else
-                            throw ParseException.entityError("Errors in Entity: should be '&apos;' here");
-                    } else
-                        throw ParseException.entityError("Errors in Entity: Illegal builtin reference");
-
-                case 'q':
-                    if (chars[++begin] == 'u'
-                            && chars[++begin] == 'o'
-                            && chars[++begin] == 't'
-                            && chars[++begin] == ';') { // &quot; --> "
-                        sb.append('"');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&quot;' here");
-                case 'l':
-                    if (chars[++begin] == 't' && chars[++begin] == ';') { // &lt; --> <
-                        sb.append('<');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&lt;' here");
-                case 'g':
-                    if (chars[++begin] == 't' && chars[++begin] == ';') { // &gt; --> >
-                        sb.append('>');
-                        return begin;
-                    } else
-                        throw ParseException.entityError("Errors in Entity: should be '&gt;' here");
-                default:
-                    throw ParseException.entityError("Errors in Entity: Illegal entity char");
-            }
+        if (begin >= last) {
+            throw ParseException.entityError("Errors in Entity: unexpected end");
         }
-        return begin;
+        switch (chars[begin]) {
+            case '#':
+                return parseNumericEntity4String(chars, begin + 1, last, sb);
+            case 'a': {
+                int remaining = last - begin;
+                if (remaining >= 4 && chars[begin + 1] == 'm' && chars[begin + 2] == 'p' && chars[begin + 3] == ';') { // &amp; --> &
+                    sb.append('&');
+                    return begin + 3;
+                }
+                if (remaining >= 5 && chars[begin + 1] == 'p' && chars[begin + 2] == 'o'
+                        && chars[begin + 3] == 's' && chars[begin + 4] == ';') { // &apos; --> '
+                    sb.append('\'');
+                    return begin + 4;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&amp;' or '&apos;' here");
+            }
+            case 'q':
+                if (last - begin >= 5 && chars[begin + 1] == 'u' && chars[begin + 2] == 'o'
+                        && chars[begin + 3] == 't' && chars[begin + 4] == ';') { // &quot; --> "
+                    sb.append('"');
+                    return begin + 4;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&quot;' here");
+            case 'l':
+                if (last - begin >= 3 && chars[begin + 1] == 't' && chars[begin + 2] == ';') { // &lt; --> <
+                    sb.append('<');
+                    return begin + 2;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&lt;' here");
+            case 'g':
+                if (last - begin >= 3 && chars[begin + 1] == 't' && chars[begin + 2] == ';') { // &gt; --> >
+                    sb.append('>');
+                    return begin + 2;
+                }
+                throw ParseException.entityError("Errors in Entity: should be '&gt;' here");
+            default:
+                throw ParseException.entityError("Errors in Entity: Illegal entity char");
+        }
     }
 
+    private final static int parseNumericEntity4String(final char[] chars, int begin, final int last, final FastStringBuilder sb) throws ParseException {
+        if (begin >= last) {
+            throw ParseException.entityError("Errors in Entity: unexpected end");
+        }
+        boolean hex = chars[begin] == 'x';
+        if (hex) {
+            begin++;
+        }
+        int radix = hex ? 16 : 10;
+        int val = 0;
+        for (; begin < last; begin++) {
+            char b = chars[begin];
+            if (b == ';') {
+                appendCodePoint(sb, val);
+                return begin;
+            }
+            int d = digit(b, hex);
+            if (d < 0) {
+                throw ParseException.entityError(hex
+                        ? "Errors in Entity: Illegal char following &#x"
+                        : "Errors in char reference: Illegal char following &#");
+            }
+            val = val * radix + d;
+            if (val > 0x10FFFF) {
+                throw ParseException.entityError("Errors in Entity: Illegal char reference");
+            }
+        }
+        throw ParseException.entityError("Errors in Entity: char reference is not closed");
+    }
+
+    private static int digit(final char c, final boolean hex) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (hex) {
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+        }
+        return -1;
+    }
+
+    private static void appendCodePoint(final FastStringBuilder sb, final int val) throws ParseException {
+        if (val <= 0xFFFF) {
+            if (!(val == 0x9 || val == 0xA || val == 0xD
+                    || (val >= 0x20 && val <= 0xD7FF)
+                    || (val >= 0xE000 && val <= 0xFFFD))) {
+                throw ParseException.entityError("Errors in Entity: Illegal char reference");
+            }
+            sb.append((char) val);
+        } else {
+            int v = val - 0x10000;
+            sb.append((char) (0xD800 + (v >> 10)));
+            sb.append((char) (0xDC00 + (v & 0x3FF)));
+        }
+    }
 
     /**
      * parse bytes to integer
@@ -274,47 +300,41 @@ public class ParseUtils {
      * @return integer number parsed from bytes
      * @throws NumberFormatException
      */
-    public final static int parseInt(final byte[] bytes, int begin, final int length) throws NumberFormatException {
+    public final static int parseInt(final byte[] bytes, final int begin, final int length) throws NumberFormatException {
+        if (length <= 0) {
+            throw NumberFormatException.formatException("can't convert null to integer", null);
+        }
         int result = 0;
         boolean negative = false;
         int i = 0;
         int limit = -Integer.MAX_VALUE;
-        int radix = 10;
-        int multmin;
-        int digit;
-
-        if (length > 0) {
-            char firstChar = (char) bytes[begin];
-            if (firstChar < '0') { // Possible leading "+" or "-"
-                if (firstChar == '-') {
-                    negative = true;
-                    limit = Integer.MIN_VALUE;
-                } else if (firstChar != '+')
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-
-                if (length == 1) // Cannot have lone "+" or "-"
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                i++;
+        char firstChar = (char) bytes[begin];
+        if (firstChar < '0') { // Possible leading "+" or "-"
+            if (firstChar == '-') {
+                negative = true;
+                limit = Integer.MIN_VALUE;
+            } else if (firstChar != '+') {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
             }
-            multmin = limit / radix;
-            while (i < length) {
-                // Accumulating negatively avoids surprises near MAX_VALUE
-                digit = Character.digit((char) bytes[i + begin], radix);
-                i++;
-                if (digit < 0) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                if (result < multmin) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                result *= radix;
-                if (result < limit + digit) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                result -= digit;
+            if (length == 1) { // Cannot have lone "+" or "-"
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
             }
-        } else {
-            throw NumberFormatException.formatException("can't convert null to integer", null);
+            i++;
+        }
+        int multmin = limit / 10;
+        for (; i < length; i++) {
+            int digit = bytes[begin + i] - '0';
+            if (digit < 0 || digit > 9) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            if (result < multmin) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            result -= digit;
         }
         return negative ? result : -result;
     }
@@ -328,47 +348,41 @@ public class ParseUtils {
      * @return long number parsed from bytes
      * @throws NumberFormatException
      */
-    public final static long parseLong(final byte[] bytes, int begin, final int length) throws NumberFormatException {
+    public final static long parseLong(final byte[] bytes, final int begin, final int length) throws NumberFormatException {
+        if (length <= 0) {
+            throw NumberFormatException.formatException("can't convert null to long", null);
+        }
         long result = 0;
         boolean negative = false;
         int i = 0;
         long limit = -Long.MAX_VALUE;
-        int radix = 10;
-        long multmin;
-        int digit;
-
-        if (length > 0) {
-            char firstChar = (char) bytes[begin];
-            if (firstChar < '0') { // Possible leading "+" or "-"
-                if (firstChar == '-') {
-                    negative = true;
-                    limit = Long.MIN_VALUE;
-                } else if (firstChar != '+')
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-
-                if (length == 1) // Cannot have lone "+" or "-"
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                i++;
+        char firstChar = (char) bytes[begin];
+        if (firstChar < '0') { // Possible leading "+" or "-"
+            if (firstChar == '-') {
+                negative = true;
+                limit = Long.MIN_VALUE;
+            } else if (firstChar != '+') {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
             }
-            multmin = limit / radix;
-            while (i < length) {
-                // Accumulating negatively avoids surprises near MAX_VALUE
-                digit = Character.digit((char) bytes[i + begin], radix);
-                i++;
-                if (digit < 0) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                if (result < multmin) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                result *= radix;
-                if (result < limit + digit) {
-                    throw NumberFormatException.formatException(toString(bytes, begin, length), null);
-                }
-                result -= digit;
+            if (length == 1) { // Cannot have lone "+" or "-"
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
             }
-        } else {
-            throw NumberFormatException.formatException("can't convert null to long", null);
+            i++;
+        }
+        long multmin = limit / 10;
+        for (; i < length; i++) {
+            int digit = bytes[begin + i] - '0';
+            if (digit < 0 || digit > 9) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            if (result < multmin) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                throw NumberFormatException.formatException(toString(bytes, begin, length), null);
+            }
+            result -= digit;
         }
         return negative ? result : -result;
     }

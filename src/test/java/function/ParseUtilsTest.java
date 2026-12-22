@@ -146,4 +146,79 @@ public class ParseUtilsTest {
         Assert.assertEquals("-&côté &amp;c&#244;t&#233; &côté", ParseUtils.parseStringWithDecoding(testBytes, 0, testBytes.length, charset));
         Assert.assertEquals("-&côté &amp;c&#244;t&#233; &côté", ParseUtils.parseString(testBytes, 0, testBytes.length));
     }
+
+    @Test
+    public void testEntityReferenceTruncated() throws UnsupportedEncodingException, ParseException {
+        Charset charset = Charset.forName("utf-8");
+        String[] truncatedRefs = {"&", "&a", "&amp", "&apos", "&quot", "&lt", "&gt",
+                "&#", "&#x", "&#65", "&#x41", "&#;", "&#x;"};
+        for (int i = 0; i < truncatedRefs.length; i++) {
+            byte[] bytes = truncatedRefs[i].getBytes("utf-8");
+            assertEntityError(bytes, 0, bytes.length, charset);
+        }
+
+        // token boundary must be respected when the token is a slice of a larger document
+        byte[] docBytes = "&lt;abc".getBytes("utf-8");
+        assertEntityError(docBytes, 0, 3, charset);
+        docBytes = "&amp;abc".getBytes("utf-8");
+        assertEntityError(docBytes, 0, 4, charset);
+        docBytes = "&quot;abc".getBytes("utf-8");
+        assertEntityError(docBytes, 0, 5, charset);
+        docBytes = "&#65;abc".getBytes("utf-8");
+        assertEntityError(docBytes, 0, 4, charset);
+    }
+
+    @Test
+    public void testNumericEntityReference() throws UnsupportedEncodingException, ParseException {
+        assertEntity("&#65;", "A");
+        assertEntity("&#x41;", "A");
+        assertEntity("&#9;", "\t");
+        assertEntity("&#xA;", "\n");
+        assertEntity("&#13;", "\r");
+        assertEntity("&#128512;", "\uD83D\uDE00");
+        assertEntity("&#x1F600;", "\uD83D\uDE00");
+        assertEntity("&quot;&apos;&lt;&gt;&amp;", "\"'<>&");
+
+        Charset charset = Charset.forName("utf-8");
+        String[] invalidRefs = {"&#;", "&#x;", "&#0;", "&#xD800;", "&#xDFFF;", "&#x110000;",
+                "&#1114112;", "&#4294967365;", "&#999999999999999999999999;", "&#xFFFFFFFFFFFFFFFF;"};
+        for (int i = 0; i < invalidRefs.length; i++) {
+            byte[] bytes = invalidRefs[i].getBytes("utf-8");
+            assertEntityError(bytes, 0, bytes.length, charset);
+        }
+    }
+
+    @Test
+    public void testNumberFormatExceptionRawString() {
+        byte[] bytes = "asdf".getBytes();
+        try {
+            ParseUtils.parseInt(bytes, 0, bytes.length);
+            Assert.fail("expected NumberFormatException");
+        } catch (NumberFormatException e) {
+            Assert.assertEquals("asdf", e.getRawString());
+            Assert.assertFalse(e.getMessage().contains("rawString:null"));
+            Assert.assertTrue(e.getMessage().contains("[rawString:asdf]"));
+        }
+    }
+
+    private void assertEntity(String entity, String expected) throws ParseException {
+        byte[] bytes = entity.getBytes();
+        Assert.assertEquals(expected, ParseUtils.parseString(bytes, 0, bytes.length));
+        Assert.assertEquals(expected, ParseUtils.parseStringWithDecoding(bytes, 0, bytes.length, Charset.forName("utf-8")));
+    }
+
+    private void assertEntityError(byte[] bytes, int begin, int length, Charset charset) {
+        try {
+            ParseUtils.parseString(bytes, begin, length);
+            Assert.fail("expected ParseException for byte parser: " + new String(bytes, begin, length));
+        } catch (ParseException e) {
+            // expected
+        }
+        try {
+            ParseUtils.parseStringWithDecoding(bytes, begin, length, charset);
+            Assert.fail("expected ParseException for string parser: " + new String(bytes, begin, length));
+        } catch (ParseException e) {
+            // expected
+        }
+    }
 }

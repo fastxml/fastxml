@@ -35,9 +35,9 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private int row;
     /**
-     * current column number: starting from 1
+     * cursor position of the beginning of current row
      */
-    private int column;
+    private int lineStartCursor;
     /**
      * the index of EOF byte(-1)
      */
@@ -90,6 +90,8 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
         this.docBytes = new byte[bufferSize];
         this.bufferEnd = bufferSize - 1; // for reuse
         this.cursor = 0;
+        this.row = 0;
+        this.lineStartCursor = 0;
         this.lastReadableIndex = -1;
         this.indexOfEOF = -1;
         read(); // prefetch a byte for parser
@@ -245,12 +247,13 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private void processEncodingValue() throws ParseException {
         // check doubleQuote or singleQuote
-        currentInDoubleQuote = docBytes[cursor] == '\"';
+        final byte quote = docBytes[cursor];
+        currentInDoubleQuote = quote == '\"';
         moveCursor(1);
         currentIndex = cursor;
         for (; notEnd(); moveCursor()) {
             byte cursorByte = docBytes[cursor];
-            if ((currentInDoubleQuote && cursorByte == '\"') || (!currentInDoubleQuote && cursorByte == '\'')) {// found another quotation, it's the end of attribute value
+            if (cursorByte == quote) {// found another quotation, it's the end of attribute value
                 currentBytesLength = cursor - currentIndex; // length of attribute value
                 try {
                     charset = Charset.forName(this.getString());
@@ -274,8 +277,9 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
         // the first char has bean validated in previous event, so just skip it.
         // to see: processAfterEndTag() and processStartDocument()
         for (; notEnd(); moveCursor()) {
-            if (!ByteUtils.isValidTokenChar(docBytes[cursor])) {
-                if (readAndCheck(cursor, '>')) { // start tag
+            byte b = docBytes[cursor];
+            if (!ByteUtils.isValidTokenChar(b)) {
+                if (b == '>') { // start tag
                     currentBytesLength = cursor - currentIndex;
                     moveCursor(1);
                     return processAfterStartTag();
@@ -305,11 +309,12 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private int processEndTag() throws ParseException {
         for (; notEnd(); moveCursor()) {
-            if (readAndCheck(cursor, '>')) {// the tag end
+            byte b = docBytes[cursor];
+            if (b == '>') {// the tag end
                 currentBytesLength = cursor - currentIndex;
                 moveCursor(1);
                 return processAfterEndTag();
-            } else if (!ByteUtils.isValidTokenChar(docBytes[cursor])) {
+            } else if (!ByteUtils.isValidTokenChar(b)) {
                 throw ParseException.formatError("tag name should not contain invalid char", this);
             }
         }
@@ -431,12 +436,13 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      */
     private int processAttributeValue() throws ParseException {
         // check doubleQuote or singleQuote
-        currentInDoubleQuote = docBytes[cursor] == '\"';
+        final byte quote = docBytes[cursor];
+        currentInDoubleQuote = quote == '\"';
         currentIndex++;
         moveCursor(1);
         for (; notEnd(); moveCursor()) {
             byte cursorByte = docBytes[cursor];
-            if ((currentInDoubleQuote && cursorByte == '\"') || (!currentInDoubleQuote && cursorByte == '\'')) {// found another quotation, it's the end of attribute value
+            if (cursorByte == quote) {// found another quotation, it's the end of attribute value
                 currentBytesLength = cursor - currentIndex; // length of attribute value
                 moveCursor(1);
                 // continue to read byte until find next event
@@ -613,8 +619,12 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
     }
 
     private int moveCursor() throws ParseException {
-        int b = moveCursor(1);
-        setRowAndColumn(b);
+        cursor++;
+        int b = read(cursor);
+        if (b == '\n') {
+            row++;
+            lineStartCursor = cursor;
+        }
         return b;
     }
 
@@ -703,14 +713,6 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
         }
     }
 
-    private void setRowAndColumn(int bytes) {
-        if (bytes == '\n') {
-            this.row++;
-            this.column = -1;
-        }
-        this.column++;
-    }
-
     /**
      * current line number: starting from 1
      *
@@ -726,7 +728,7 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
      * @return
      */
     public int getColumn() {
-        return this.column;
+        return this.cursor - this.lineStartCursor;
     }
 
     /**
@@ -739,6 +741,7 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
             indexOfEOF = this.lastReadableIndex + 1;
         }
         this.cursor = this.cursor - currentIndex;
+        this.lineStartCursor = this.lineStartCursor - currentIndex;
         this.currentIndex = 0;
         //System.out.println("resetBuffer: " + docBytes.length);
     }
@@ -757,16 +760,19 @@ public class FastXmlParser4InputStream extends AbstractFastXmlParser {
     }
 
     public boolean isMatch(byte[] expectBytes) {
-        int length = expectBytes.length;
-        if (expectBytes.length == currentBytesLength) {
-            for (int i = currentIndex, j = 0; j < length; i++, j++) {
-                if (docBytes[i] != expectBytes[j]) {
-                    return false;
-                }
-            }
-            return true;
+        final int length = expectBytes.length;
+        if (length != currentBytesLength) {
+            return false;
         }
-        return false;
+        final byte[] doc = docBytes;
+        final byte[] expect = expectBytes;
+        final int index = currentIndex;
+        for (int j = 0; j < length; j++) {
+            if (doc[index + j] != expect[j]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public byte[] getRawBytes() {

@@ -127,6 +127,67 @@ public class Parser4ByteArrayTest {
         }
     }
 
+    @Test
+    public void testTruncatedDocumentThrowsParseException() throws IOException, ParseException {
+        byte[] bytes = "<a>hello".getBytes("utf-8");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(FastXmlParser.START_TAG, parser.next());
+        try {
+            while (parser.next() != FastXmlParser.END_DOCUMENT) {
+                // keep reading until the truncated document fails
+            }
+            Assert.fail("expected ParseException");
+        } catch (ParseException e) {
+            Assert.assertEquals(1, e.getRow());
+            Assert.assertEquals(7, e.getColumn());
+        }
+    }
+
+    @Test
+    public void testRowAndColumnCalculation() throws IOException, ParseException {
+        byte[] bytes = "<a>\nfoo".getBytes("utf-8");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(FastXmlParser.START_TAG, parser.next());
+
+        ParseException atNewLine = new ParseException("error", parser);
+        Assert.assertEquals(1, atNewLine.getRow());
+        Assert.assertEquals(3, atNewLine.getColumn());
+
+        try {
+            parser.next();
+            Assert.fail("expected ParseException");
+        } catch (ParseException e) {
+            Assert.assertEquals(2, e.getRow());
+            Assert.assertEquals(2, e.getColumn());
+        }
+
+        FastXmlParser freshParser = FastXmlFactory.newInstance("<a>".getBytes("utf-8"), null);
+        ParseException atStart = new ParseException("error", freshParser);
+        Assert.assertEquals(1, atStart.getRow());
+        Assert.assertEquals(0, atStart.getColumn());
+    }
+
+    @Test
+    public void testNumberFormatExceptionRawString() throws IOException, ParseException {
+        byte[] bytes = "<v>abc</v>".getBytes("utf-8");
+        FastXmlParser parser = FastXmlFactory.newInstance(bytes, null);
+        Assert.assertEquals(FastXmlParser.START_DOCUMENT, parser.next());
+        Assert.assertEquals(FastXmlParser.START_TAG, parser.next());
+        Assert.assertEquals(FastXmlParser.TEXT, parser.next());
+        try {
+            parser.getInt();
+            Assert.fail("expected NumberFormatException");
+        } catch (NumberFormatException e) {
+            Assert.assertEquals("abc", e.getRawString());
+            String message = e.getMessage();
+            Assert.assertFalse(message.contains("rawString:null"));
+            Assert.assertTrue(message.contains("[rawString:abc]"));
+            Assert.assertEquals(message.indexOf("abc"), message.lastIndexOf("abc"));
+        }
+    }
+
     /**
      * parse bytes to string
      *
